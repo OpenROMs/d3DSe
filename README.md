@@ -66,10 +66,14 @@ Options common to `decrypt` and `encrypt`:
 |--------|---------|
 | `--keys PATH` | key file (default `$D3DSE_KEYS`, then `~/.3ds/aes_keys.txt`) |
 | `--seeddb PATH` | `seeddb.bin` for seed-encrypted titles |
-| `-o, --output PATH` | write here instead of `<name>.decrypted<ext>` |
+| `-o, --output PATH` | a file, or a directory to write `<name>.<command>ed<ext>` into |
 | `--in-place` | rewrite the input file |
 | `--force` | overwrite an existing output |
 | `--quiet` | print only the final `result:` line |
+
+Optional values may be empty. `--seeddb ""` and `-o ""` behave as if the option
+were absent, and a bare `--seeddb` is accepted, so a wrapper can pass a
+substituted field that the user left blank.
 
 `encrypt` also accepts `--crypto-method {0,1,10,11}` (`0x00`, `0x01`, `0x0A`,
 `0x0B`) and `--fixed-key`. You normally do not need them: d3DSe leaves the

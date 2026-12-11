@@ -109,3 +109,28 @@ def test_quiet_only_prints_the_result(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "result: ok" in out
     assert "partition 0: ExeFS" not in out
+
+
+def test_output_may_be_a_directory(tmp_path, capsys):
+    source = _write(tmp_path, "game.3ds", builders.build_ncsd([builders.build_ncch()]))
+    keys = builders.write_keys(tmp_path / "aes_keys.txt")
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    assert main(["decrypt", str(source), "--keys", keys, "-o", str(outdir)]) == 0
+    assert (outdir / "game.decrypted.3ds").read_bytes() == builders.build_ncsd(
+        [builders.build_ncch(no_crypto=True)]
+    )
+    capsys.readouterr()
+
+
+def test_empty_option_values_are_ignored(tmp_path, capsys):
+    """A plugin runner may substitute "" for an optional field, or omit it."""
+    source = _write(tmp_path, "game.3ds", builders.build_ncsd([builders.build_ncch()]))
+    keys = builders.write_keys(tmp_path / "aes_keys.txt")
+
+    assert main(["decrypt", str(source), "--keys", keys, "--seeddb", "", "-o", ""]) == 0
+    assert (tmp_path / "game.decrypted.3ds").exists()
+
+    assert main(["decrypt", str(source), "--keys", keys, "--seeddb", "--in-place"]) == 0
+    capsys.readouterr()

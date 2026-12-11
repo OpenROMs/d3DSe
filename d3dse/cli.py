@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -32,10 +33,24 @@ def build_parser() -> argparse.ArgumentParser:
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("input", type=Path, help="image to read")
         cmd.add_argument("--keys", type=Path, help="aes_keys.txt (default: $D3DSE_KEYS or ~/.3ds/aes_keys.txt)")
-        cmd.add_argument("--seeddb", type=Path, help="seeddb.bin for seed-encrypted titles")
+        # nargs="?" keeps the option usable when a wrapper substitutes an empty
+        # value or omits it entirely (the OpenROM plugin runner does both).
+        cmd.add_argument(
+            "--seeddb",
+            nargs="?",
+            const="",
+            default=None,
+            help="seeddb.bin for seed-encrypted titles",
+        )
         cmd.add_argument("--quiet", action="store_true", help="only report the final result")
         if name != "info":
-            cmd.add_argument("-o", "--output", type=Path, help="write here instead of <name>.decrypted<ext>")
+            cmd.add_argument(
+                "-o",
+                "--output",
+                nargs="?",
+                const="",
+                help="output file, or a directory to write <name>.<command>ed<ext> into",
+            )
             cmd.add_argument("--in-place", action="store_true", help="rewrite the input file")
             cmd.add_argument("--force", action="store_true", help="overwrite an existing output file")
         if name == "encrypt":
@@ -54,7 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     progress = Progress(quiet=getattr(args, "quiet", False))
     try:
         keys = KeyMaterial.load(args.keys)
-        seeddb = SeedDb.load(args.seeddb) if getattr(args, "seeddb", None) else None
+        seeddb_path = getattr(args, "seeddb", None)
+        seeddb = SeedDb.load(seeddb_path) if seeddb_path else None
         if args.command == "info":
             return _info(args, keys, progress)
         return _transform(args, keys, seeddb, progress)
@@ -89,7 +105,7 @@ def _transform(args, keys, seeddb, progress: Progress) -> int:
     if args.in_place and args.output:
         print("error: --in-place and --output cannot be combined", file=sys.stderr)
         return 2
-    target = source if args.in_place else (args.output or _default_output(source, args.command))
+    target = source if args.in_place else _resolve_output(source, args.output, args.command)
     if target.exists() and not args.in_place and not args.force:
         print(f"error: {target} already exists (use --force to overwrite)", file=sys.stderr)
         return 1
@@ -139,6 +155,16 @@ def _transform(args, keys, seeddb, progress: Progress) -> int:
         return 0
     progress.result(f"result: ok -> {target}")
     return 0
+
+
+def _resolve_output(source: Path, requested: str | None, command: str) -> Path:
+    """Honour an explicit file, a directory, or fall back to the default name."""
+    if not requested:
+        return _default_output(source, command)
+    candidate = Path(requested)
+    if candidate.is_dir() or requested.endswith(("/", os.sep)):
+        return candidate / _default_output(source, command).name
+    return candidate
 
 
 def _default_output(source: Path, command: str) -> Path:
