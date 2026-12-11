@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+*.3ds
+*.cci
+*.cxi
+*.cia
+*.app
+*.decrypted.*
+*.encrypted.*
+aes_keys.txt
+seeddb.bin
