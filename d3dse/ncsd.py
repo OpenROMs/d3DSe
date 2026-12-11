@@ -96,3 +96,109 @@ def process_ncsd(
             )
         )
     return reports
+
+
+# -- building, trimming and padding ------------------------------------------
+
+#: Title-id high word of an update partition; retail carts often carry a dummy.
+UPDATE_CATEGORY = 0x0004000E
+FIRST_PARTITION = 0x4000
+
+
+def partition_title_id(data: bytes) -> int | None:
+    """The program id of the NCCH inside ``data``, or ``None`` if it is not one."""
+    if len(data) < 0x120 or data[0x100:0x104] != b"NCCH":
+        return None
+    return int.from_bytes(data[0x118:0x120], "little")
+
+
+def is_update_partition(data: bytes) -> bool:
+    title_id = partition_title_id(data)
+    return title_id is not None and (title_id >> 32) == UPDATE_CATEGORY
+
+
+def build_header(partitions: list[tuple[int, int, int]], *, media_id: int, total: int) -> bytes:
+    """Assemble the two 0x200-byte NCSD headers for ``(id, offset, size)`` rows."""
+    header = bytearray(0x200)
+    header[0x100:0x104] = b"NCSD"
+    header[0x104:0x108] = (total // MEDIA_UNIT).to_bytes(4, "little")
+    header[0x108:0x110] = media_id.to_bytes(8, "little")
+    for index, (partition_id, offset, size) in enumerate(partitions):
+        entry = TABLE_OFFSET + index * 8
+        header[entry : entry + 4] = (offset // MEDIA_UNIT).to_bytes(4, "little")
+        header[entry + 4 : entry + 8] = (size // MEDIA_UNIT).to_bytes(4, "little")
+        ids = IDS_OFFSET + index * 8
+        header[ids : ids + 8] = partition_id.to_bytes(8, "little")
+    return bytes(header)
+
+
+def layout(sizes: list[int]) -> list[tuple[int, int]]:
+    """``(offset, size)`` per partition, starting at 0x4000 and 0x200-aligned."""
+    cursor = FIRST_PARTITION
+    rows: list[tuple[int, int]] = []
+    for size in sizes:
+        rows.append((cursor, size))
+        cursor += -(-size // MEDIA_UNIT) * MEDIA_UNIT
+    return rows
+
+
+def write_container(dst, parts: list[tuple[int, bytes]]) -> int:
+    """Write a fresh NCSD holding ``(partition_id, data)`` rows; return its size."""
+    if not parts:
+        raise ImageError("an NCSD needs at least one partition")
+    if len(parts) > PARTITION_COUNT:
+        raise ImageError(f"an NCSD holds at most {PARTITION_COUNT} partitions, got {len(parts)}")
+    rows = layout([len(data) for _, data in parts])
+    total = rows[-1][0] + -(-rows[-1][1] // MEDIA_UNIT) * MEDIA_UNIT
+    header = build_header(
+        [(partition_id, offset, size) for (partition_id, _), (offset, size) in zip(parts, rows)],
+        media_id=parts[0][0],
+        total=total,
+    )
+    dst.write(header)
+    dst.write(header)
+    dst.write(bytes(FIRST_PARTITION - 0x400))
+    for (_, data), (_, size) in zip(parts, rows):
+        dst.write(data)
+        dst.write(bytes(-size % MEDIA_UNIT))
+    return total
+
+
+def trailing_size(fp) -> int:
+    """End of the last partition, in bytes: the size a trimmed image should have."""
+    fp.seek(0)
+    header = NcsdHeader.parse(fp.read(0x400))
+    if not header.partitions:
+        raise ImageError("NCSD lists no partitions")
+    end = max(part.offset + part.size for part in header.partitions)
+    return -(-end // MEDIA_UNIT) * MEDIA_UNIT
+
+
+def trim(fp) -> tuple[int, int]:
+    """Drop the trailing 0xFF cart padding; return ``(before, after)``."""
+    target = trailing_size(fp)
+    fp.seek(0, 2)
+    before = fp.tell()
+    if before <= target:
+        return before, before
+    fp.truncate(target)
+    return before, target
+
+
+def pad(fp) -> tuple[int, int]:
+    """Restore the full cart size recorded in the header; return ``(before, after)``."""
+    fp.seek(0)
+    header = NcsdHeader.parse(fp.read(0x400))
+    fp.seek(0, 2)
+    before = fp.tell()
+    target = header.media_size or trailing_size(fp)
+    if target <= before:
+        return before, before
+    fp.seek(before)
+    remaining = target - before
+    block = bytes([0xFF]) * (1 << 20)
+    while remaining > 0:
+        chunk = min(remaining, len(block))
+        fp.write(block[:chunk])
+        remaining -= chunk
+    return before, target

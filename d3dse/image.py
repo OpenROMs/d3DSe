@@ -6,8 +6,8 @@ from pathlib import Path
 
 from .cia import process_cia
 from .errors import UnsupportedFormatError
-from .ncch import NcchHeader, NcchReport, process_ncch
-from .ncsd import NcsdHeader, process_ncsd
+from .ncch import NcchReport, process_ncch
+from .ncsd import process_ncsd
 
 FORMAT_NCSD = "ncsd"
 FORMAT_NCCH = "ncch"
@@ -77,35 +77,14 @@ def process(
     ]
 
 
-def describe(path: Path, fp, keys=None) -> list[str]:
+def describe(path: Path, fp, keys=None, *, seeddb=None) -> list[str]:
     """Human-readable summary for ``d3dse info``."""
-    kind = detect(fp)
-    lines = [f"format : {kind.upper()}", f"size   : {path.stat().st_size} bytes"]
-    if kind == FORMAT_NCSD:
-        fp.seek(0)
-        header = NcsdHeader.parse(fp.read(0x400))
-        lines.append(f"media  : id {header.media_id:016X}, {len(header.partitions)} partition(s)")
-        for partition in header.partitions:
-            fp.seek(partition.offset)
-            ncch = NcchHeader.parse(fp.read(0x200))
-            lines.append(
-                f"  partition {partition.index}: {ncch.product_code or '?'} "
-                f"title {ncch.program_id:016X} "
-                f"({'decrypted' if ncch.flags.no_crypto else f'crypto 0x{ncch.flags.crypto_method:02X}'})"
-            )
-    elif kind == FORMAT_NCCH:
-        fp.seek(0)
-        ncch = NcchHeader.parse(fp.read(0x200))
-        lines.append(
-            f"ncch   : {ncch.product_code or '?'} title {ncch.program_id:016X} "
-            f"({'decrypted' if ncch.flags.no_crypto else f'crypto 0x{ncch.flags.crypto_method:02X}'})"
-        )
-    else:
-        from .cia import parse_cia
+    from . import inspector
 
-        header = parse_cia(fp, keys)
-        lines.append(
-            f"title  : {header.title_id:016X}, {len(header.contents)} content(s), "
-            f"content layer {'encrypted' if header.encrypted else 'plain'}"
-        )
+    try:
+        report = inspector.inspect(fp, keys=keys, seeddb=seeddb)
+    except Exception as exc:  # noqa: BLE001 - info must never crash on a damaged image
+        raise UnsupportedFormatError(str(exc)) from exc
+    lines = inspector.render(report)
+    lines.insert(1, f"file   : {path.name}")
     return lines

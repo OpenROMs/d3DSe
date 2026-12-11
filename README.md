@@ -1,7 +1,11 @@
 # d3DSe
 
-A clean, modern Python 3.10+ decryptor/encryptor for Nintendo 3DS images:
-`.3ds`, `.cci`, `.cxi`, `.app` and `.cia`.
+A clean, modern Python 3.10+ toolkit for Nintendo 3DS images: `.3ds`, `.cci`,
+`.cxi`, `.app`, `.cia` and Azahar ROM bundles (`.bcci`, `.bcxi`, `.bcia`).
+
+It decrypts and re-encrypts, converts between installable and cartridge
+formats, takes a decrypted image apart and rebuilds it, trims and pads
+cartridges, and merges seed databases.
 
 d3DSe is a reimplementation of the idea behind [b1k/b3DS](https://github.com/b1k/b3DS)
 (Python 2.7, `pycrypto`, retail KeyX values baked into the source). It keeps the
@@ -60,6 +64,60 @@ python3 d3dse.py info GAME.cia
 python3 d3dse.py decrypt GAME.3ds -o GAME-clean.3ds
 ```
 
+## Convert, inspect and repack
+
+```bash
+# a full report: title, publisher, partitions, ExeFS files, RomFS, hash chain
+python3 d3dse.py info GAME.3ds
+python3 d3dse.py info GAME.3ds --json          # the same report as JSON
+
+# installable <-> cartridge
+python3 d3dse.py cci-to-cia GAME.3ds -o GAME.cia
+python3 d3dse.py cia-to-cci GAME.cia -o GAME.3ds
+
+# take a decrypted image apart, edit the tree, put it back together
+python3 d3dse.py extract GAME.3ds -o parts/
+python3 d3dse.py rebuild parts/ -o GAME-patched.3ds
+
+# drop the 0xFF padding a cartridge dump carries, or put it back
+python3 d3dse.py trim GAME.3ds --out GAME-trimmed.3ds
+python3 d3dse.py pad  GAME-trimmed.3ds --out GAME.3ds
+
+# one file for Azahar: the base game plus its updates and DLC
+python3 d3dse.py bundle GAME.3ds UPDATE.cia DLC.cia -o GAME.bcci
+python3 d3dse.py unbundle GAME.bcci -o members/
+
+# combine seeddb.bin files
+python3 d3dse.py merge-seeds a.bin b.bin -o seeddb.bin
+```
+
+| Command | What it does |
+|---------|--------------|
+| `info` | describes any image or bundle without changing it (`--json` for machines) |
+| `extract` | writes `header.bin`, `exheader.bin`, `exefs/` and `romfs/` per partition |
+| `rebuild` | packs an extracted directory back into a hash-correct image |
+| `cci-to-cia` | peels off the CBC layer and writes a CIA (`--strip-update` drops the update partition) |
+| `cia-to-cci` | rebuilds a cartridge image from a CIA's contents |
+| `trim` / `pad` | rewrite the trailing cartridge padding |
+| `bundle` / `unbundle` | pack or unpack an Azahar ROM bundle |
+| `merge-seeds` | union of two or more `seeddb.bin` files, later files winning |
+
+### Rebuilding a RomFS
+
+`extract` writes the RomFS as an ordinary directory tree, and `rebuild` builds
+it back from scratch: directory and file metadata tables, the chained hash
+buckets and the three IVFC levels are all recomputed. That means a translator
+can edit `romfs/` and get an image that boots, instead of one whose hash chain
+no longer matches.
+
+### Azahar bundles
+
+`.bcci`, `.bcxi` and `.bcia` (Azahar 2127.0 and newer) are USTAR archives whose
+first member is a small `metadata` blob (`bundler`, `date`, `mainfile`),
+followed by the base image and any number of CIA files. d3DSe writes the same
+three metadata fields Azahar writes and names members the way Azahar expects:
+`<16 hex title id> - <title>.cci`, `.cxi` or `.cia`.
+
 Options common to `decrypt` and `encrypt`:
 
 | Option | Meaning |
@@ -87,7 +145,7 @@ Progress is line-oriented so a wrapper (OpenROM's plugin runner, CI, a GUI log
 pane) can show it live. Nothing rewrites the line when stdout is not a terminal:
 
 ```
-d3DSe 1.0.0 — decrypt
+d3DSe 2.0.0 — decrypt
 input  : GAME.3ds (1.8 GiB)
 output : GAME.decrypted.3ds
 keys   : /home/you/.3ds/aes_keys.txt: 0x18X, 0x25X, 0x2CX
@@ -112,6 +170,7 @@ the partial output file it created.
 | `.3ds` / `.cci` | NCSD with up to 8 NCCH partitions |
 | `.cxi` / `.app` | a single NCCH |
 | `.cia` | ticket + TMD + NCCH contents; needs slot 0x3D |
+| `.bcci` / `.bcxi` / `.bcia` | Azahar bundle: a base image plus CIA updates and DLC |
 
 Per NCCH, d3DSe transforms the ExHeader, the ExeFS filename table, each ExeFS
 file and RomFS, with the key and counter the 3DS itself uses:
@@ -160,9 +219,11 @@ re-encrypting restores the original byte for byte — across all four crypto
 methods, fixed keys, seed crypto and CIA content layers. No Nintendo key
 material is used or needed: the tests generate their own keys.
 
-CIA support is the least-travelled path. It is round-trip tested, but the
-`.3ds`/`.cci`/`.cxi` paths are the ones that have been exercised against real
-images.
+Every path is round-trip tested: decrypt/encrypt byte for byte, CIA to CCI and
+back, extract/rebuild with an edited RomFS, and bundle/unbundle. The
+`.3ds`/`.cci`/`.cxi` paths are the ones that have also been exercised against
+real images; CIA and bundle support is verified against the format
+documentation and Azahar's own reader rules.
 
 ## Licence
 

@@ -371,3 +371,101 @@ def _region_progress(progress, label: str, total: int):
     if progress is None:
         return lambda done: None
     return progress.region(label, total)
+
+
+# -- reading and writing whole partitions ------------------------------------
+
+
+@dataclass
+class NcchRegions:
+    """The three encrypted regions of one NCCH, as plain bytes."""
+
+    header: NcchHeader
+    exheader: bytes
+    exefs_files: dict[str, bytes]
+    romfs: bytes | None
+
+    @property
+    def title_id(self) -> int:
+        return self.header.program_id
+
+
+def read_regions(fp, base: int = 0) -> NcchRegions:
+    """Read a decrypted NCCH's ExHeader, ExeFS files and RomFS."""
+    from . import exefs
+
+    fp.seek(base)
+    header = NcchHeader.parse(fp.read(0x200))
+    exheader = b""
+    if header.exheader_size:
+        fp.seek(base + 0x200)
+        exheader = fp.read(header.exheader_size)
+    files: dict[str, bytes] = {}
+    if header.exefs_size:
+        files = exefs.read(fp, base, header.exefs_offset, header.exefs_size)
+    romfs = None
+    if header.romfs_size and not header.flags.no_romfs:
+        fp.seek(base + header.romfs_offset)
+        romfs = fp.read(header.romfs_size)
+    return NcchRegions(header, exheader, files, romfs)
+
+
+def build_ncch(
+    header_raw: bytes,
+    *,
+    exheader: bytes,
+    exefs_files: dict[str, bytes],
+    romfs: bytes | None,
+    exefs_offset: int | None = None,
+) -> bytes:
+    """Assemble a decrypted NCCH from its parts, rewriting the sizes it implies.
+
+    The output keeps the original flags except NoCrypto, which is set: a rebuilt
+    image is plaintext by definition, and that is what ``extract``/``rebuild``
+    hand back to translators.
+    """
+    from . import exefs
+
+    if len(header_raw) < 0x200:
+        raise ImageError("NCCH header is truncated")
+    header = NcchHeader.parse(header_raw)
+
+    exefs_region = exefs.build(exefs_files) if exefs_files else b""
+    minimum = _align(0x200 + len(exheader), MEDIA_UNIT)
+    chosen = exefs_offset or header.exefs_offset or minimum
+    if chosen < minimum:
+        chosen = minimum
+    chosen = _align(chosen, MEDIA_UNIT)
+
+    romfs_region = romfs or b""
+    romfs_at = _align(chosen + len(exefs_region), MEDIA_UNIT) if romfs_region else 0
+    total = _align((romfs_at + len(romfs_region)) if romfs_region else (chosen + len(exefs_region)), MEDIA_UNIT)
+
+    image = bytearray(total)
+    image[0:0x200] = header_raw[:0x200]
+    image[0x200 : 0x200 + len(exheader)] = exheader
+    if exefs_region:
+        image[chosen : chosen + len(exefs_region)] = exefs_region
+    if romfs_region:
+        image[romfs_at : romfs_at + len(romfs_region)] = romfs_region
+
+    def put(offset: int, value: int, width: int = 4) -> None:
+        image[offset : offset + width] = value.to_bytes(width, "little")
+
+    put(0x104, total // MEDIA_UNIT)
+    put(0x1A0, chosen // MEDIA_UNIT)
+    put(0x1A4, len(exefs_region) // MEDIA_UNIT)
+    put(0x1B0, romfs_at // MEDIA_UNIT)
+    put(0x1B4, len(romfs_region) // MEDIA_UNIT)
+
+    flags = header.flags.encode(header.raw_flags, no_crypto=True)
+    if romfs_region:
+        flags = header.flags.encode(flags, no_romfs=False)
+    elif header.flags.no_romfs:
+        flags = header.flags.encode(flags, no_romfs=True)
+    image[0x188:0x190] = flags
+    return bytes(image)
+
+
+def _align(value: int, unit: int) -> int:
+    return -(-value // unit) * unit

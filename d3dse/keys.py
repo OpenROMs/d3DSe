@@ -186,6 +186,23 @@ class SeedDb:
             seeds[title_id] = entry[8:24]
         return cls(seeds)
 
+    def to_bytes(self) -> bytes:
+        """Serialise back to the ctrtool layout, newest seed winning on conflict."""
+        out = bytearray(self.HEADER)
+        out[0:4] = len(self.seeds).to_bytes(4, "little")
+        for title_id in sorted(self.seeds):
+            entry = bytearray(self.ENTRY)
+            entry[0:8] = title_id.to_bytes(8, "little")
+            entry[8:24] = self.seeds[title_id]
+            out += entry
+        return bytes(out)
+
+    def merged_with(self, other: "SeedDb") -> "SeedDb":
+        """Union of two databases; ``other`` wins when a title appears in both."""
+        seeds = dict(self.seeds)
+        seeds.update(other.seeds)
+        return SeedDb(seeds)
+
     def seed_for(self, verify: bytes, program_id: int) -> bytes:
         """Find the seed whose hash matches the NCCH's seed verify field."""
         candidate = self.seeds.get(program_id)

@@ -18,7 +18,11 @@ HEADER_SIZE = 0x2020
 TICKET_TITLE_ID = 0x1DC
 TICKET_TITLE_KEY = 0x1BF
 COMMON_KEY_SLOT = 0x3D
-TMD_CONTENT_COUNT = 0x1A2
+#: Where 3dbrew puts the content count. Older d3DSe builds wrote 0x1A2, so
+#: the reader accepts either and prefers the documented one.
+TMD_CONTENT_COUNT = 0x1DE
+TMD_CONTENT_COUNT_LEGACY = 0x1A2
+TMD_MINIMUM = 0x1A4
 TMD_CHUNK = 0x30
 CHUNK = 1 << 20
 
@@ -74,7 +78,7 @@ def parse_cia(fp, keys) -> CiaHeader:
     ticket = fp.read(ticket_size)
     fp.seek(tmd_offset)
     tmd = fp.read(tmd_size)
-    if len(ticket) < TICKET_TITLE_KEY + 16 or len(tmd) < TMD_CONTENT_COUNT + 2:
+    if len(ticket) < TICKET_TITLE_KEY + 16 or len(tmd) < TMD_MINIMUM:
         raise ImageError("CIA ticket or TMD is truncated")
 
     title_id = int.from_bytes(ticket[TICKET_TITLE_ID : TICKET_TITLE_ID + 8], "big")
@@ -109,8 +113,16 @@ def parse_cia(fp, keys) -> CiaHeader:
     )
 
 
-def _contents(tmd: bytes, mask: int, first_offset: int, total: int) -> list[CiaContent]:
+def content_count(tmd: bytes) -> int:
+    """Number of contents in a TMD, accepting both known count offsets."""
     count = int.from_bytes(tmd[TMD_CONTENT_COUNT : TMD_CONTENT_COUNT + 2], "big")
+    if count:
+        return count
+    return int.from_bytes(tmd[TMD_CONTENT_COUNT_LEGACY : TMD_CONTENT_COUNT_LEGACY + 2], "big")
+
+
+def _contents(tmd: bytes, mask: int, first_offset: int, total: int) -> list[CiaContent]:
+    count = content_count(tmd)
     if count == 0:
         raise ImageError("CIA TMD lists no contents")
     tail = len(tmd) - count * TMD_CHUNK
@@ -141,7 +153,7 @@ def _contents(tmd: bytes, mask: int, first_offset: int, total: int) -> list[CiaC
     return contents
 
 
-def _cbc_layer_present(fp, header: CiaHeader) -> bool:
+def cbc_layer_present(fp, header: CiaHeader) -> bool:
     """Is the content layer currently AES-CBC encrypted?
 
     A CIA has no flag for this, so look at the data: an NCCH header is readable
@@ -166,7 +178,7 @@ def process_cia(
 ) -> list[NcchReport]:
     """Decrypt or encrypt the contents of a CIA in place."""
     header = parse_cia(fp, keys)
-    cbc_now = _cbc_layer_present(fp, header)
+    cbc_now = cbc_layer_present(fp, header)
     if progress:
         if not header.encrypted:
             state = "no title key, contents left as they are"

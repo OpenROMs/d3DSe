@@ -240,3 +240,35 @@ def _entry_offset(table: bytes, name: str) -> int:
 
 def _align(size: int, unit: int = MEDIA_UNIT) -> int:
     return (size + unit - 1) // unit * unit
+
+
+SMDH_LANGUAGES = 16
+
+
+def build_smdh(
+    *,
+    short: str = "Test Game",
+    long: str = "Test Game — a fixture",
+    publisher: str = "OpenROMs",
+    language: int = 1,
+) -> bytes:
+    """A 0x5B80-byte SMDH with the same title in every language slot."""
+    data = bytearray(0x5B80)
+    data[0:4] = b"SMDH"
+    for index in range(SMDH_LANGUAGES):
+        start = 0x08 + index * 0x200
+        data[start : start + 0x80] = _utf16(short, 0x40)
+        data[start + 0x80 : start + 0x180] = _utf16(long, 0x80)
+        data[start + 0x180 : start + 0x200] = _utf16(publisher, 0x40)
+    if language != 1:
+        # Leave only the chosen language filled in, to exercise the fallback.
+        for index in range(SMDH_LANGUAGES):
+            if index == language:
+                continue
+            start = 0x08 + index * 0x200
+            data[start : start + 0x200] = bytes(0x200)
+    return bytes(data)
+
+
+def _utf16(text: str, chars: int) -> bytes:
+    return text.encode("utf-16-le")[: chars * 2].ljust(chars * 2, b"\x00")
