@@ -5,6 +5,7 @@ import io
 import pytest
 
 from d3dse import bundle
+from d3dse.cli import main
 from d3dse.errors import ImageError
 
 import builders
@@ -142,3 +143,16 @@ def test_unpacking_a_file_with_no_members_is_refused(tmp_path):
     with pytest.raises(ImageError, match="no files"):
         bundle.unpack(io.BytesIO(empty.getvalue()), tmp_path / "out")
     assert data  # the original archive stays untouched
+
+
+def test_bundle_cli_ignores_empty_optional_members(tmp_path, capsys):
+    base = tmp_path / "base.3ds"
+    base.write_bytes(builders.build_ncsd([builders.build_ncch(no_crypto=True)]))
+    target = tmp_path / "out.bcci"
+
+    # The OpenROM runner passes an empty token for a picker the user left blank.
+    code = main(["bundle", str(base), "", "-o", str(target)])
+    captured = capsys.readouterr()
+
+    assert code == 0, captured.err
+    assert target.stat().st_size > 0

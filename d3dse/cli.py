@@ -425,7 +425,14 @@ def _bundle(args, keys, seeddb, progress: Progress) -> int:
         return 1
     sources = []
     progress.line(f"d3DSe {__version__} — bundle")
-    for path in args.inputs:
+    # Optional UI pickers arrive as a single empty argument, which argparse
+    # turns into Path("."); drop those rather than failing on a path that was
+    # never chosen.
+    paths = [path for path in args.inputs if str(path) not in ("", ".")]
+    if not paths:
+        print("error: bundle needs at least a base image", file=sys.stderr)
+        return 1
+    for path in paths:
         if not path.is_file():
             print(f"error: {path} does not exist", file=sys.stderr)
             return 1
