@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from d3dse import romfs
+from d3dse import ncsd, romfs
 from d3dse.cli import main
 
 import builders
@@ -193,3 +193,50 @@ def test_overwriting_an_existing_output_needs_force(tmp_path, capsys):
 
     assert code == 1
     assert "already exists" in err
+
+
+def test_cia_to_cci_trim_and_pad_flags_are_accepted(tmp_path, capsys):
+    source = _cart(tmp_path)
+    keys = builders.write_keys(tmp_path / "aes_keys.txt")
+    packed = tmp_path / "game.cia"
+    _run(capsys, "cci-to-cia", source, "-o", packed, "--keys", keys)
+
+    plain = tmp_path / "plain.3ds"
+    trimmed = tmp_path / "trimmed.3ds"
+    padded = tmp_path / "padded.3ds"
+
+    assert _run(capsys, "cia-to-cci", packed, "-o", plain, "--keys", keys)[0] == 0
+    code, stdout, _err = _run(
+        capsys, "cia-to-cci", packed, "-o", trimmed, "--keys", keys, "--trim"
+    )
+    assert code == 0
+    assert "size   :" in stdout
+    assert _run(
+        capsys, "cia-to-cci", packed, "-o", padded, "--keys", keys, "--untrim"
+    )[0] == 0
+
+    # A freshly repacked cart is already tight, so neither flag changes the bytes.
+    assert trimmed.read_bytes() == plain.read_bytes()
+    assert padded.read_bytes() == plain.read_bytes()
+
+
+def test_trim_then_untrim_round_trips_a_padded_cart(tmp_path, capsys):
+    cart = tmp_path / "cart.3ds"
+    cart.write_bytes(builders.pad_ncsd(builders.build_ncsd([builders.build_ncch(no_crypto=True)])))
+    full_size = cart.stat().st_size
+
+    code, stdout, _err = _run(capsys, "trim", cart)
+
+    assert code == 0
+    assert "size   :" in stdout
+    trimmed_size = cart.stat().st_size
+    header = ncsd.NcsdHeader.parse(cart.read_bytes()[:0x400])
+    last_end = max(part.offset + part.size for part in header.partitions)
+    assert trimmed_size == -(-last_end // 512) * 512
+    assert trimmed_size < full_size
+
+    code, stdout, _err = _run(capsys, "untrim", cart)
+
+    assert code == 0
+    assert cart.stat().st_size == full_size
+    assert cart.read_bytes()[trimmed_size:] == b"\xFF" * (full_size - trimmed_size)

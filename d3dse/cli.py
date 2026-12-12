@@ -85,6 +85,18 @@ def build_parser() -> argparse.ArgumentParser:
     cmd = sub.add_parser("cia-to-cci", help="repack an installable .cia as a .cci/.3ds cartridge image")
     cmd.add_argument("input", type=Path, help=".cia to convert")
     cmd.add_argument("-o", "--out", type=Path, required=True, help="image to write")
+    cmd.add_argument(
+        "--trim",
+        action="store_true",
+        help="drop the trailing 0xFF cart padding from the result (a no-op when it is already tight)",
+    )
+    cmd.add_argument(
+        "--pad",
+        "--untrim",
+        dest="pad",
+        action="store_true",
+        help="restore the full cart size the header records (a no-op when it is already full-size)",
+    )
     cmd.add_argument("--force", action="store_true", help="overwrite an existing output file")
     _common(cmd)
 
@@ -96,11 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--force", action="store_true", help="overwrite an existing output file")
     _common(cmd)
 
-    for name, help_text in (
-        ("trim", "drop the trailing 0xFF cart padding"),
-        ("pad", "restore the full cart size the header records"),
+    for name, aliases, help_text in (
+        ("trim", (), "drop the trailing 0xFF cart padding"),
+        ("pad", ("untrim",), "restore the full cart size the header records"),
     ):
-        cmd = sub.add_parser(name, help=help_text)
+        cmd = sub.add_parser(name, aliases=aliases, help=help_text)
         cmd.add_argument("input", type=Path, help="cartridge image to rewrite")
         cmd.add_argument("-o", "--out", type=Path, help="write a copy here instead of rewriting in place")
         cmd.add_argument("--force", action="store_true", help="overwrite an existing output file")
@@ -158,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             "cci-to-cia": _cci_to_cia,
             "trim": _trim,
             "pad": _pad,
+            "untrim": _pad,
             "bundle": _bundle,
             "unbundle": _unbundle,
             "merge-seeds": _merge_seeds,
@@ -327,6 +340,10 @@ def _cia_to_cci(args, keys, seeddb, progress: Progress) -> int:
         f"title  : {summary['titleId']:016X}, {summary['partitions']} partition(s), "
         f"{summary['bytes']} bytes"
     )
+    if args.trim or args.pad:
+        with target.open("r+b") as fp:
+            before, after = (ncsd.trim if args.trim else ncsd.pad)(fp)
+        progress.line(f"size   : {before} -> {after} bytes")
     progress.result(f"result: ok -> {target}")
     return 0
 

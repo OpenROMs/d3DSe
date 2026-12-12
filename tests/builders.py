@@ -161,6 +161,20 @@ def build_ncsd(partitions: list[bytes], *, media_id: int = 0x000400000F700000) -
     return bytes(image)
 
 
+def pad_ncsd(image: bytes, extra_bytes: int = 4 * 1024 * 1024) -> bytes:
+    """Grow an NCSD to a realistic cart size: 0xFF padding up to a larger media size.
+
+    Retail carts declare more media than their last partition uses; this models
+    that so trim/pad can be exercised without a real cartridge dump.
+    """
+    data = bytearray(image)
+    total = _align(len(data) + extra_bytes)
+    for offset in (0x104, 0x304):  # header and backup header media size
+        data[offset : offset + 4] = (total // MEDIA_UNIT).to_bytes(4, "little")
+    data.extend(b"\xFF" * (total - len(data)))
+    return bytes(data)
+
+
 def build_cia(
     contents: list[bytes],
     *,

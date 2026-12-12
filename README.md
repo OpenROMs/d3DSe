@@ -71,17 +71,17 @@ python3 d3dse.py decrypt GAME.3ds -o GAME-clean.3ds
 python3 d3dse.py info GAME.3ds
 python3 d3dse.py info GAME.3ds --json          # the same report as JSON
 
-# installable <-> cartridge
-python3 d3dse.py cci-to-cia GAME.3ds -o GAME.cia
-python3 d3dse.py cia-to-cci GAME.cia -o GAME.3ds
+# installable <-> cartridge, resizing the result in the same pass if you like
+python3 d3dse.py cci-to-cia GAME.3ds -o GAME.cia --strip-update
+python3 d3dse.py cia-to-cci GAME.cia -o GAME.3ds --trim
 
 # take a decrypted image apart, edit the tree, put it back together
 python3 d3dse.py extract GAME.3ds -o parts/
 python3 d3dse.py rebuild parts/ -o GAME-patched.3ds
 
 # drop the 0xFF padding a cartridge dump carries, or put it back
-python3 d3dse.py trim GAME.3ds --out GAME-trimmed.3ds
-python3 d3dse.py pad  GAME-trimmed.3ds --out GAME.3ds
+python3 d3dse.py trim   GAME.3ds --out GAME-trimmed.3ds
+python3 d3dse.py pad    GAME-trimmed.3ds --out GAME.3ds   # `untrim` is an alias
 
 # one file for Azahar: the base game plus its updates and DLC
 python3 d3dse.py bundle GAME.3ds UPDATE.cia DLC.cia -o GAME.bcci
@@ -97,8 +97,8 @@ python3 d3dse.py merge-seeds a.bin b.bin -o seeddb.bin
 | `extract` | writes `header.bin`, `exheader.bin`, `exefs/` and `romfs/` per partition |
 | `rebuild` | packs an extracted directory back into a hash-correct image |
 | `cci-to-cia` | peels off the CBC layer and writes a CIA (`--strip-update` drops the update partition) |
-| `cia-to-cci` | rebuilds a cartridge image from a CIA's contents |
-| `trim` / `pad` | rewrite the trailing cartridge padding |
+| `cia-to-cci` | rebuilds a cartridge image from a CIA's contents (`--trim` / `--pad` resize it) |
+| `trim` / `pad` (`untrim`) | rewrite the trailing cartridge padding |
 | `bundle` / `unbundle` | pack or unpack an Azahar ROM bundle |
 | `merge-seeds` | union of two or more `seeddb.bin` files, later files winning |
 
